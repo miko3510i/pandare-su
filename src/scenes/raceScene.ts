@@ -18,6 +18,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { ParticleSystem } from '@babylonjs/core/Particles/particleSystem';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import '@babylonjs/core/Layers/effectLayerSceneComponent';
 import '@babylonjs/core/Particles/particleSystemComponent';
 import { createRaceHud } from '../ui/hud';
@@ -29,7 +30,7 @@ import type { AbilitySystem, AbilityDefinition, AbilityEffects } from '../manage
 import { createItemManager } from '../managers/itemManager';
 import { createAbilitySystem } from '../managers/abilitySystem';
 import { playCollision, playCountdownTick, playRaceStart, playSlowdown } from '../managers/audioManager';
-import { TRACK_LENGTH, TRACK_WIDTH, generatePathPoints } from '../core/trackPath';
+import { TRACK_LENGTH, TRACK_WIDTH, TRACK_RADIUS, generatePathPoints } from '../core/trackPath';
 
 const LANE_COUNT = 4;
 const TOTAL_LAPS = 3;
@@ -46,19 +47,57 @@ const NPC_COLLISION_SLOWDOWN = { multiplier: 0.7, duration: 0.6 } as const;
  */
 export async function createRaceScene(engine: Engine): Promise<Scene> {
   const scene = new Scene(engine);
-  scene.clearColor = new Color4(0.02, 0.03, 0.06, 1);
+  // Bright daylight sky color
+  scene.clearColor = new Color4(0.53, 0.81, 0.92, 1); // Light blue sky
 
-  // Lighting - Enhanced for realistic rendering
+  // Create procedural environment texture for realistic sky reflection
+  const createEnvironmentTexture = () => {
+    const envSize = 512;
+    const envTexture = new DynamicTexture('environment-sky', envSize, scene, false);
+    const ctx = envTexture.getContext();
+
+    // Create gradient sky - lighter at top, darker at bottom
+    const gradient = ctx.createLinearGradient(0, 0, 0, envSize);
+    gradient.addColorStop(0, '#4A90E2'); // Bright blue sky
+    gradient.addColorStop(0.5, '#7CB5E8'); // Mid blue
+    gradient.addColorStop(1, '#B8D8F0'); // Horizon light blue
+
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, envSize, envSize);
+
+    // Add clouds using arcs (ellipse not available in all contexts)
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+    for (let i = 0; i < 20; i++) {
+      const x = Math.random() * envSize;
+      const y = Math.random() * envSize * 0.6; // Upper portion
+      const radius = 30 + Math.random() * 50;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    envTexture.update();
+    return envTexture;
+  };
+
+  const environmentTexture = createEnvironmentTexture();
+  scene.environmentTexture = environmentTexture;
+  scene.environmentIntensity = 0.6;
+
+  // Lighting - Enhanced for realistic daylight rendering
   const hemi = new HemisphericLight('ambient-light', new Vector3(0.5, 1, 0.5), scene);
-  hemi.intensity = 0.6; // Reduced for more dramatic lighting
-  hemi.groundColor = new Color3(0.3, 0.3, 0.4); // Subtle cool ground bounce
+  hemi.intensity = 0.8; // Brighter for daylight
+  hemi.groundColor = new Color3(0.4, 0.5, 0.4); // Grass-reflected light
+  hemi.specular = new Color3(0.1, 0.1, 0.1); // Subtle specular from sky
 
-  // Main directional light with shadows
+  // Main directional light with shadows (sun)
   const sun = new DirectionalLight('sun', new Vector3(-1, -2, -1), scene);
   sun.position = new Vector3(20, 40, 20);
-  sun.intensity = 1.2;
+  sun.intensity = 1.5; // Brighter sunlight
   sun.shadowMinZ = 1;
   sun.shadowMaxZ = 100;
+  sun.diffuse = new Color3(1, 0.98, 0.95); // Warm sunlight color
+  sun.specular = new Color3(1, 1, 0.98); // Bright sun specular
 
   // Shadow generator for realistic depth
   const shadowGenerator = new ShadowGenerator(2048, sun);
@@ -136,42 +175,197 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
     closePath: true,
   }, scene);
 
-  // PBR track material for realistic rendering
+  // Create procedural texture for realistic running track surface
+  const createTrackTexture = () => {
+    const textureSize = 1024;
+    const texture = new DynamicTexture('track-texture', textureSize, scene, false);
+    const ctx = texture.getContext();
+
+    // Base track color - deep red-orange rubber
+    ctx.fillStyle = '#C8331E';
+    ctx.fillRect(0, 0, textureSize, textureSize);
+
+    // Add rubber grain texture
+    for (let i = 0; i < 8000; i++) {
+      const x = Math.random() * textureSize;
+      const y = Math.random() * textureSize;
+      const brightness = 0.85 + Math.random() * 0.15;
+      ctx.fillStyle = `rgba(${200 * brightness}, ${51 * brightness}, ${30 * brightness}, 0.6)`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+
+    // Add fine noise for rubber texture
+    for (let i = 0; i < 15000; i++) {
+      const x = Math.random() * textureSize;
+      const y = Math.random() * textureSize;
+      const alpha = Math.random() * 0.3;
+      ctx.fillStyle = `rgba(180, 40, 25, ${alpha})`;
+      ctx.fillRect(x, y, 1, 1);
+    }
+
+    texture.update();
+    return texture;
+  };
+
+  // Create procedural bump map for track surface detail
+  const createTrackBumpMap = () => {
+    const bumpSize = 512;
+    const bumpTexture = new DynamicTexture('track-bump', bumpSize, scene, false);
+    const ctx = bumpTexture.getContext();
+
+    // Gray base
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, bumpSize, bumpSize);
+
+    // Add subtle bumps (rubber granules)
+    for (let i = 0; i < 3000; i++) {
+      const x = Math.random() * bumpSize;
+      const y = Math.random() * bumpSize;
+      const size = 1 + Math.random() * 3;
+      const intensity = 128 + Math.random() * 30;
+      ctx.fillStyle = `rgb(${intensity}, ${intensity}, ${intensity})`;
+      ctx.beginPath();
+      ctx.arc(x, y, size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    bumpTexture.update();
+    return bumpTexture;
+  };
+
+  // Create realistic PBR track material
   const trackMaterial = new PBRMaterial('track-material', scene);
-  trackMaterial.albedoColor = new Color3(1.0, 0.5, 0.0); // Orange
+  const trackTexture = createTrackTexture();
+  trackTexture.uScale = 8;
+  trackTexture.vScale = 8;
+  trackMaterial.albedoTexture = trackTexture;
+  trackMaterial.albedoColor = new Color3(1, 1, 1); // Let texture control color
+
+  const trackBump = createTrackBumpMap();
+  trackBump.uScale = 8;
+  trackBump.vScale = 8;
+  trackMaterial.bumpTexture = trackBump;
+  trackMaterial.bumpTexture.level = 0.5; // Subtle bump
+
   trackMaterial.metallic = 0.0;
-  trackMaterial.roughness = 0.8; // Matte surface
+  trackMaterial.roughness = 0.95; // Very matte rubber surface
+  trackMaterial.microSurface = 0.92;
   trackMaterial.backFaceCulling = false;
+  trackMaterial.useAmbientOcclusionFromMetallicTextureRed = true;
+
+  // Enable specular anti-aliasing for smoother appearance
+  trackMaterial.enableSpecularAntiAliasing = true;
+
   track.material = trackMaterial;
   track.receiveShadows = true;
 
-  // Lane lines along the oval path.
-  const lineMaterial = new StandardMaterial('lane-line', scene);
-  lineMaterial.diffuseColor = Color3.White();
-  lineMaterial.emissiveColor = new Color3(0.9, 0.9, 1);
-  lineMaterial.specularColor = Color3.Black();
+  // Add start/finish line
+  const startLineWidth = TRACK_WIDTH;
+  const startLine = MeshBuilder.CreateBox('start-line', {
+    width: startLineWidth,
+    height: 0.01,
+    depth: 0.8,
+  }, scene);
+  
+  const startLineMat = new PBRMaterial('start-line-mat', scene);
+  startLineMat.albedoColor = Color3.White();
+  startLineMat.metallic = 0.0;
+  startLineMat.roughness = 0.85;
+  startLineMat.emissiveColor = new Color3(0.2, 0.2, 0.2);
+  startLine.material = startLineMat;
+  startLine.position = new Vector3(TRACK_RADIUS, 0.01, 0);
+  startLine.receiveShadows = true;
 
+  // Enhanced lane lines with better visibility
   const laneWidth = TRACK_WIDTH / LANE_COUNT;
   for (let i = 1; i < LANE_COUNT; i += 1) {
     const laneOffset = -TRACK_WIDTH / 2 + laneWidth * i;
     const lanePoints = generatePathPoints(laneOffset, 200);
-    const laneLine = MeshBuilder.CreateLines(`lane-${i}`, {
-      points: lanePoints,
+    
+    // Create tube instead of lines for better visibility
+    const laneLine = MeshBuilder.CreateTube(`lane-${i}`, {
+      path: lanePoints,
+      radius: 0.04,
+      tessellation: 8,
+      cap: Mesh.CAP_ALL,
     }, scene);
-    laneLine.color = new Color3(0.9, 0.9, 1);
-    laneLine.position.y = 0.02;
+    
+    const laneLineMat = new PBRMaterial(`lane-line-mat-${i}`, scene);
+    laneLineMat.albedoColor = Color3.White();
+    laneLineMat.metallic = 0.0;
+    laneLineMat.roughness = 0.7;
+    laneLineMat.emissiveColor = new Color3(0.3, 0.3, 0.35);
+    laneLine.material = laneLineMat;
+    laneLine.position.y = 0.01;
+    laneLine.receiveShadows = true;
   }
 
   // Track walls to prevent shortcuts.
   const WALL_HEIGHT = 2.5;
   const WALL_SEGMENTS = 200;
 
-  // PBR wall material with metallic finish
+  // Create procedural wall texture
+  const createWallTexture = () => {
+    const wallTexSize = 512;
+    const wallTex = new DynamicTexture('wall-texture', wallTexSize, scene, false);
+    const ctx = wallTex.getContext();
+
+    // Base red color
+    ctx.fillStyle = '#F24D3E';
+    ctx.fillRect(0, 0, wallTexSize, wallTexSize);
+
+    // Add panel lines (vertical segments)
+    ctx.strokeStyle = '#D43D30';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 8; i++) {
+      const x = (i / 8) * wallTexSize;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, wallTexSize);
+      ctx.stroke();
+    }
+
+    // Add horizontal reinforcement lines
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      const y = (i / 4) * wallTexSize;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(wallTexSize, y);
+      ctx.stroke();
+    }
+
+    // Add texture variation
+    for (let i = 0; i < 2000; i++) {
+      const x = Math.random() * wallTexSize;
+      const y = Math.random() * wallTexSize;
+      const alpha = Math.random() * 0.15;
+      ctx.fillStyle = `rgba(220, 60, 50, ${alpha})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+
+    wallTex.update();
+    return wallTex;
+  };
+
+  // Enhanced wall material - safety barrier appearance
   const wallMaterial = new PBRMaterial('wall-material', scene);
-  wallMaterial.albedoColor = new Color3(0.85, 0.85, 0.87);
-  wallMaterial.metallic = 0.6; // Slightly metallic
-  wallMaterial.roughness = 0.3; // Semi-glossy
+  const wallTexture = createWallTexture();
+  wallTexture.uScale = 2;
+  wallTexture.vScale = 1;
+  wallMaterial.albedoTexture = wallTexture;
+  wallMaterial.albedoColor = new Color3(1, 1, 1);
+  wallMaterial.metallic = 0.15; // Slight metallic sheen
+  wallMaterial.roughness = 0.65;
   wallMaterial.environmentIntensity = 0.4;
+  wallMaterial.enableSpecularAntiAliasing = true;
+  
+  // Add wall stripe pattern (white top edge)
+  const wallStripeMat = new PBRMaterial('wall-stripe-mat', scene);
+  wallStripeMat.albedoColor = Color3.White();
+  wallStripeMat.metallic = 0.0;
+  wallStripeMat.roughness = 0.5;
+  wallStripeMat.emissiveColor = new Color3(0.2, 0.2, 0.2);
 
   // Inner wall (placed at track boundary)
   const innerWallOffset = -TRACK_WIDTH / 2;
@@ -186,6 +380,18 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
     sideOrientation: Mesh.DOUBLESIDE,
   }, scene);
   innerWall.material = wallMaterial;
+  innerWall.receiveShadows = true;
+  
+  // White stripe on top of inner wall
+  const innerStripePoints = generatePathPoints(innerWallOffset, WALL_SEGMENTS);
+  const innerStripe = MeshBuilder.CreateTube('inner-wall-stripe', {
+    path: innerStripePoints.map(p => new Vector3(p.x, WALL_HEIGHT - 0.1, p.z)),
+    radius: 0.12,
+    tessellation: 8,
+    cap: Mesh.CAP_ALL,
+  }, scene);
+  innerStripe.material = wallStripeMat;
+  innerStripe.receiveShadows = true;
 
   // Outer wall (placed at track boundary)
   const outerWallOffset = TRACK_WIDTH / 2;
@@ -200,6 +406,158 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
     sideOrientation: Mesh.DOUBLESIDE,
   }, scene);
   outerWall.material = wallMaterial;
+  outerWall.receiveShadows = true;
+  
+  // White stripe on top of outer wall
+  const outerStripePoints = generatePathPoints(outerWallOffset, WALL_SEGMENTS);
+  const outerStripe = MeshBuilder.CreateTube('outer-wall-stripe', {
+    path: outerStripePoints.map(p => new Vector3(p.x, WALL_HEIGHT - 0.1, p.z)),
+    radius: 0.12,
+    tessellation: 8,
+    cap: Mesh.CAP_ALL,
+  }, scene);
+  outerStripe.material = wallStripeMat;
+  outerStripe.receiveShadows = true;
+
+  // Create procedural grass texture
+  const createGrassTexture = () => {
+    const grassSize = 1024;
+    const grassTex = new DynamicTexture('grass-texture', grassSize, scene, false);
+    const ctx = grassTex.getContext();
+
+    // Base grass colors
+    const grassColors = ['#2D5016', '#3A6B1E', '#2F5418', '#356020', '#2B4E14'];
+
+    // Fill with base green
+    ctx.fillStyle = grassColors[0];
+    ctx.fillRect(0, 0, grassSize, grassSize);
+
+    // Add grass blade texture
+    for (let i = 0; i < 25000; i++) {
+      const x = Math.random() * grassSize;
+      const y = Math.random() * grassSize;
+      const color = grassColors[Math.floor(Math.random() * grassColors.length)];
+      ctx.fillStyle = color;
+
+      // Draw small vertical lines for grass blades
+      const bladeHeight = 2 + Math.random() * 6;
+      ctx.fillRect(x, y, 1, bladeHeight);
+    }
+
+    // Add darker patches
+    for (let i = 0; i < 50; i++) {
+      const x = Math.random() * grassSize;
+      const y = Math.random() * grassSize;
+      const radius = 20 + Math.random() * 60;
+      ctx.fillStyle = 'rgba(30, 50, 15, 0.3)';
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    grassTex.update();
+    return grassTex;
+  };
+
+  // Add environment ground outside track
+  const groundRadius = TRACK_RADIUS + TRACK_WIDTH + 15;
+  const ground = MeshBuilder.CreateDisc('ground', {
+    radius: groundRadius,
+    tessellation: 64,
+  }, scene);
+  ground.rotation.x = Math.PI / 2;
+  ground.position.y = -0.05;
+
+  const groundMat = new PBRMaterial('ground-mat', scene);
+  const grassTexture = createGrassTexture();
+  grassTexture.uScale = 20;
+  grassTexture.vScale = 20;
+  groundMat.albedoTexture = grassTexture;
+  groundMat.albedoColor = new Color3(1, 1, 1);
+  groundMat.metallic = 0.0;
+  groundMat.roughness = 0.98;
+  groundMat.microSurface = 0.85;
+  groundMat.enableSpecularAntiAliasing = true;
+  ground.material = groundMat;
+  ground.receiveShadows = true;
+
+  // Create procedural bleacher/stand texture
+  const createStandTexture = () => {
+    const standSize = 256;
+    const standTex = new DynamicTexture('stand-texture', standSize, scene, false);
+    const ctx = standTex.getContext();
+
+    // Base color - metallic structure
+    ctx.fillStyle = '#3B4A5A';
+    ctx.fillRect(0, 0, standSize, standSize);
+
+    // Add seat rows
+    const rowCount = 8;
+    const rowHeight = standSize / rowCount;
+    for (let i = 0; i < rowCount; i++) {
+      const y = i * rowHeight;
+
+      // Alternating seat colors
+      if (i % 2 === 0) {
+        ctx.fillStyle = '#E74C3C'; // Red seats
+      } else {
+        ctx.fillStyle = '#3498DB'; // Blue seats
+      }
+
+      ctx.fillRect(0, y + 5, standSize, rowHeight - 10);
+
+      // Add seat divisions
+      ctx.fillStyle = '#2C3E50';
+      for (let j = 0; j < 12; j++) {
+        const x = (j / 12) * standSize;
+        ctx.fillRect(x, y, 2, rowHeight);
+      }
+    }
+
+    // Add framework lines
+    ctx.strokeStyle = '#2C3E50';
+    ctx.lineWidth = 2;
+    for (let i = 0; i <= rowCount; i++) {
+      const y = i * rowHeight;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(standSize, y);
+      ctx.stroke();
+    }
+
+    standTex.update();
+    return standTex;
+  };
+
+  const standTexture = createStandTexture();
+
+  // Add decorative elements - spectator stands on outer side
+  const standDistance = TRACK_RADIUS + TRACK_WIDTH / 2 + 3;
+  for (let i = 0; i < 8; i++) {
+    const angle = (i / 8) * Math.PI * 2;
+    const standX = Math.cos(angle) * standDistance;
+    const standZ = Math.sin(angle) * standDistance;
+
+    const stand = MeshBuilder.CreateBox(`stand-${i}`, {
+      width: 4,
+      height: 2,
+      depth: 3,
+    }, scene);
+    stand.position = new Vector3(standX, 1, standZ);
+
+    // Rotate stand to face track center
+    stand.rotation.y = angle + Math.PI / 2;
+
+    const standMat = new PBRMaterial(`stand-mat-${i}`, scene);
+    standMat.albedoTexture = standTexture;
+    standMat.albedoColor = new Color3(1, 1, 1);
+    standMat.metallic = 0.3;
+    standMat.roughness = 0.7;
+    standMat.enableSpecularAntiAliasing = true;
+    stand.material = standMat;
+    stand.receiveShadows = true;
+    shadowGenerator.addShadowCaster(stand);
+  }
 
   // HUD and controllers.
   const hud = createRaceHud(scene);
