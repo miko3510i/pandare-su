@@ -17,7 +17,6 @@ import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { ParticleSystem } from '@babylonjs/core/Particles/particleSystem';
-import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import '@babylonjs/core/Layers/effectLayerSceneComponent';
 import '@babylonjs/core/Particles/particleSystemComponent';
@@ -51,37 +50,7 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
   scene.clearColor = new Color4(0.53, 0.81, 0.92, 1); // Light blue sky
 
   // Create procedural environment texture for realistic sky reflection
-  const createEnvironmentTexture = () => {
-    const envSize = 512;
-    const envTexture = new DynamicTexture('environment-sky', envSize, scene, false);
-    const ctx = envTexture.getContext();
-
-    // Create gradient sky - lighter at top, darker at bottom
-    const gradient = ctx.createLinearGradient(0, 0, 0, envSize);
-    gradient.addColorStop(0, '#4A90E2'); // Bright blue sky
-    gradient.addColorStop(0.5, '#7CB5E8'); // Mid blue
-    gradient.addColorStop(1, '#B8D8F0'); // Horizon light blue
-
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, envSize, envSize);
-
-    // Add clouds using arcs (ellipse not available in all contexts)
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
-    for (let i = 0; i < 20; i++) {
-      const x = Math.random() * envSize;
-      const y = Math.random() * envSize * 0.6; // Upper portion
-      const radius = 30 + Math.random() * 50;
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    envTexture.update();
-    return envTexture;
-  };
-
-  const environmentTexture = createEnvironmentTexture();
-  scene.environmentTexture = environmentTexture;
+  // Simple environment color instead of texture to avoid shader issues
   scene.environmentIntensity = 0.6;
 
   // Lighting - Enhanced for realistic daylight rendering
@@ -1060,6 +1029,7 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
   let raceStartTime = performance.now();
   let raceFinished = false;
   let isPaused = false;
+  let goalTextShownAt: number | null = null;
 
   const handleKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Escape' || event.key === 'Esc' || event.key.toLowerCase() === 'p') {
@@ -1118,6 +1088,8 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
       bestLapMs = null;
       raceStartTime = now;
       raceFinished = false;
+      goalTextShownAt = null;
+      hud.setGoalText(false);
       hud.hideRaceSummary();
     }
 
@@ -1184,14 +1156,24 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
 
     if (!raceFinished && playerDistance >= TRACK_LENGTH * TOTAL_LAPS) {
       raceFinished = true;
-      const totalTime = now - raceStartTime;
-      const finalPlace = place;
-      hud.showRaceSummary({
-        finalPosition: finalPlace,
-        totalRacers: npcSnapshot.length + 1,
-        totalTimeMs: totalTime,
-        bestLapMs,
-      });
+      goalTextShownAt = now;
+      hud.setGoalText(true);
+    }
+
+    // Show race summary after goal text has been displayed for 1.5 seconds
+    if (raceFinished && goalTextShownAt !== null && now - goalTextShownAt >= 1500) {
+      if (goalTextShownAt !== -1) {
+        hud.setGoalText(false);
+        const totalTime = now - raceStartTime;
+        const finalPlace = place;
+        hud.showRaceSummary({
+          finalPosition: finalPlace,
+          totalRacers: npcSnapshot.length + 1,
+          totalTimeMs: totalTime,
+          bestLapMs,
+        });
+        goalTextShownAt = -1; // Mark summary as shown
+      }
     }
 
     npcSnapshot.forEach((npc) => {
@@ -1266,7 +1248,17 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
 
   function spawnCollisionBurst(origin: Vector3) {
     const particleSystem = new ParticleSystem('collision-burst', 80, scene);
-    particleSystem.particleTexture = new Texture('/assets/textures/collision.png', scene);
+
+    // Create a simple particle texture dynamically
+    const particleTexture = new DynamicTexture('collision-particle', 64, scene, false);
+    const ctx = particleTexture.getContext();
+    ctx.fillStyle = 'white';
+    ctx.beginPath();
+    ctx.arc(32, 32, 28, 0, Math.PI * 2);
+    ctx.fill();
+    particleTexture.update();
+
+    particleSystem.particleTexture = particleTexture;
     particleSystem.emitter = origin.clone();
     particleSystem.minEmitBox = new Vector3(-0.4, 0, -0.4);
     particleSystem.maxEmitBox = new Vector3(0.4, 0.4, 0.4);
