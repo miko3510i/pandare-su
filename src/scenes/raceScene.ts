@@ -8,6 +8,10 @@ import { FollowCamera } from '@babylonjs/core/Cameras/followCamera';
 import { AnimationGroup } from '@babylonjs/core/Animations/animationGroup';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
+import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
+import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
 import { HighlightLayer } from '@babylonjs/core/Layers/highlightLayer';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
@@ -44,9 +48,23 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0.02, 0.03, 0.06, 1);
 
-  // Lighting.
+  // Lighting - Enhanced for realistic rendering
   const hemi = new HemisphericLight('ambient-light', new Vector3(0.5, 1, 0.5), scene);
-  hemi.intensity = 1.2;
+  hemi.intensity = 0.6; // Reduced for more dramatic lighting
+  hemi.groundColor = new Color3(0.3, 0.3, 0.4); // Subtle cool ground bounce
+
+  // Main directional light with shadows
+  const sun = new DirectionalLight('sun', new Vector3(-1, -2, -1), scene);
+  sun.position = new Vector3(20, 40, 20);
+  sun.intensity = 1.2;
+  sun.shadowMinZ = 1;
+  sun.shadowMaxZ = 100;
+
+  // Shadow generator for realistic depth
+  const shadowGenerator = new ShadowGenerator(2048, sun);
+  shadowGenerator.useBlurExponentialShadowMap = true;
+  shadowGenerator.blurKernel = 32;
+  shadowGenerator.depthScale = 50;
 
   // Camera rig positioned behind the origin placeholder "runner".
   const camera = new FollowCamera('race-camera', new Vector3(0, 2.5, -8), scene);
@@ -118,11 +136,14 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
     closePath: true,
   }, scene);
 
-  const trackMaterial = new StandardMaterial('track-material', scene);
-  trackMaterial.diffuseColor = new Color3(1.0, 0.5, 0.0); // Orange
-  trackMaterial.specularColor = Color3.Black();
+  // PBR track material for realistic rendering
+  const trackMaterial = new PBRMaterial('track-material', scene);
+  trackMaterial.albedoColor = new Color3(1.0, 0.5, 0.0); // Orange
+  trackMaterial.metallic = 0.0;
+  trackMaterial.roughness = 0.8; // Matte surface
   trackMaterial.backFaceCulling = false;
   track.material = trackMaterial;
+  track.receiveShadows = true;
 
   // Lane lines along the oval path.
   const lineMaterial = new StandardMaterial('lane-line', scene);
@@ -145,10 +166,12 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
   const WALL_HEIGHT = 2.5;
   const WALL_SEGMENTS = 200;
 
-  // Shared wall material
-  const wallMaterial = new StandardMaterial('wall-material', scene);
-  wallMaterial.diffuseColor = new Color3(0.75, 0.75, 0.75); // Silver
-  wallMaterial.specularColor = new Color3(0.5, 0.5, 0.5);
+  // PBR wall material with metallic finish
+  const wallMaterial = new PBRMaterial('wall-material', scene);
+  wallMaterial.albedoColor = new Color3(0.85, 0.85, 0.87);
+  wallMaterial.metallic = 0.6; // Slightly metallic
+  wallMaterial.roughness = 0.3; // Semi-glossy
+  wallMaterial.environmentIntensity = 0.4;
 
   // Inner wall (placed at track boundary)
   const innerWallOffset = -TRACK_WIDTH / 2;
@@ -190,11 +213,13 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
     readonly createVisual: (root: TransformNode) => Mesh[];
   };
 
-  const makeMaterial = (name: string, diffuse: Color3, emissive?: Color3) => {
-    const mat = new StandardMaterial(name, scene);
-    mat.diffuseColor = diffuse;
-    mat.specularColor = Color3.Black();
-    mat.emissiveColor = emissive ?? diffuse.scale(0.4);
+  const makeMaterial = (name: string, albedo: Color3, metallic: number = 0.0, roughness: number = 0.7, emissive?: Color3) => {
+    const mat = new PBRMaterial(name, scene);
+    mat.albedoColor = albedo;
+    mat.metallic = metallic;
+    mat.roughness = roughness;
+    mat.emissiveColor = emissive ?? new Color3(0, 0, 0);
+    mat.environmentIntensity = 0.5;
     return mat;
   };
 
@@ -204,34 +229,76 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
       ability: { type: 'panda_bamboo', label: 'Bamboo Snare' },
       createVisual: (root) => {
         const parts: Mesh[] = [];
-        const bodyMat = makeMaterial('panda-body-mat', new Color3(0.12, 0.12, 0.16));
-        const headMat = makeMaterial('panda-head-mat', new Color3(0.92, 0.92, 0.94));
-        const accentMat = makeMaterial('panda-accent-mat', new Color3(0.1, 0.1, 0.13));
+        const bodyMat = makeMaterial('panda-body-mat', new Color3(0.12, 0.12, 0.16), 0.0, 0.8);
+        const headMat = makeMaterial('panda-head-mat', new Color3(0.92, 0.92, 0.94), 0.0, 0.6);
+        const accentMat = makeMaterial('panda-accent-mat', new Color3(0.1, 0.1, 0.13), 0.0, 0.9);
 
-        const body = MeshBuilder.CreateSphere('panda-body', { diameter: 1.1 }, scene);
+        // Body - higher subdivision for smoothness
+        const body = MeshBuilder.CreateSphere('panda-body', { diameter: 1.1, segments: 32 }, scene);
         body.scaling = new Vector3(0.95, 0.6, 1.25);
         body.position = new Vector3(0, -0.1, 0);
         body.material = bodyMat;
         body.parent = root;
+        shadowGenerator.addShadowCaster(body);
         parts.push(body);
 
-        const head = MeshBuilder.CreateSphere('panda-head', { diameter: 0.6 }, scene);
+        // Head - smooth sphere
+        const head = MeshBuilder.CreateSphere('panda-head', { diameter: 0.6, segments: 24 }, scene);
         head.position = new Vector3(0, 0.45, 0.35);
         head.material = headMat;
         head.parent = root;
+        shadowGenerator.addShadowCaster(head);
         parts.push(head);
 
-        const earLeft = MeshBuilder.CreateSphere('panda-ear-left', { diameter: 0.25 }, scene);
+        // Eyes - black patches
+        const eyeLeft = MeshBuilder.CreateSphere('panda-eye-left', { diameter: 0.18, segments: 16 }, scene);
+        eyeLeft.position = new Vector3(-0.15, 0.5, 0.55);
+        eyeLeft.material = accentMat;
+        eyeLeft.parent = root;
+        shadowGenerator.addShadowCaster(eyeLeft);
+        parts.push(eyeLeft);
+
+        const eyeRight = eyeLeft.clone('panda-eye-right');
+        if (eyeRight) {
+          eyeRight.position.x = 0.15;
+          eyeRight.parent = root;
+          shadowGenerator.addShadowCaster(eyeRight);
+          parts.push(eyeRight as Mesh);
+        }
+
+        // Ears
+        const earLeft = MeshBuilder.CreateSphere('panda-ear-left', { diameter: 0.25, segments: 16 }, scene);
         earLeft.position = new Vector3(-0.25, 0.8, 0.15);
         earLeft.material = accentMat;
         earLeft.parent = root;
+        shadowGenerator.addShadowCaster(earLeft);
         parts.push(earLeft);
 
         const earRight = earLeft.clone('panda-ear-right');
         if (earRight) {
           earRight.position.x = 0.25;
           earRight.parent = root;
+          shadowGenerator.addShadowCaster(earRight);
           parts.push(earRight as Mesh);
+        }
+
+        // Limbs for more realistic look
+        const limbMat = makeMaterial('panda-limb-mat', new Color3(0.12, 0.12, 0.16), 0.0, 0.85);
+        
+        // Front legs
+        const legFL = MeshBuilder.CreateCylinder('panda-leg-fl', { diameter: 0.22, height: 0.5, tessellation: 16 }, scene);
+        legFL.position = new Vector3(-0.3, -0.35, 0.3);
+        legFL.material = limbMat;
+        legFL.parent = root;
+        shadowGenerator.addShadowCaster(legFL);
+        parts.push(legFL as Mesh);
+
+        const legFR = legFL.clone('panda-leg-fr');
+        if (legFR) {
+          legFR.position.x = 0.3;
+          legFR.parent = root;
+          shadowGenerator.addShadowCaster(legFR);
+          parts.push(legFR as Mesh);
         }
 
         return parts;
@@ -242,28 +309,67 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
       ability: { type: 'pig_tail', label: 'Tail Whip' },
       createVisual: (root) => {
         const parts: Mesh[] = [];
-        const bodyMat = makeMaterial('pig-body-mat', new Color3(0.98, 0.69, 0.73));
-        const accentMat = makeMaterial('pig-accent-mat', new Color3(0.9, 0.5, 0.55));
+        const bodyMat = makeMaterial('pig-body-mat', new Color3(0.98, 0.69, 0.73), 0.0, 0.7);
+        const accentMat = makeMaterial('pig-accent-mat', new Color3(0.9, 0.5, 0.55), 0.0, 0.6);
 
-        const body = MeshBuilder.CreateSphere('pig-body', { diameter: 1.0 }, scene);
+        const body = MeshBuilder.CreateSphere('pig-body', { diameter: 1.0, segments: 32 }, scene);
         body.scaling = new Vector3(1.05, 0.65, 1.3);
         body.position = new Vector3(0, -0.1, 0);
         body.material = bodyMat;
         body.parent = root;
+        shadowGenerator.addShadowCaster(body);
         parts.push(body);
 
-        const head = MeshBuilder.CreateSphere('pig-head', { diameter: 0.55 }, scene);
+        const head = MeshBuilder.CreateSphere('pig-head', { diameter: 0.55, segments: 24 }, scene);
         head.position = new Vector3(0, 0.25, 0.55);
         head.material = bodyMat;
         head.parent = root;
+        shadowGenerator.addShadowCaster(head);
         parts.push(head);
 
-        const snout = MeshBuilder.CreateCylinder('pig-snout', { diameter: 0.28, height: 0.25 }, scene);
+        const snout = MeshBuilder.CreateCylinder('pig-snout', { diameter: 0.28, height: 0.25, tessellation: 20 }, scene);
         snout.rotation.x = Math.PI / 2;
         snout.position = new Vector3(0, 0.2, 0.85);
         snout.material = accentMat;
         snout.parent = root;
+        shadowGenerator.addShadowCaster(snout);
         parts.push(snout as Mesh);
+
+        // Ears - floppy pig ears
+        const earMat = makeMaterial('pig-ear-mat', new Color3(0.98, 0.69, 0.73), 0.0, 0.65);
+        const earL = MeshBuilder.CreateBox('pig-ear-l', { width: 0.15, height: 0.35, depth: 0.08 }, scene);
+        earL.position = new Vector3(-0.25, 0.55, 0.35);
+        earL.rotation.z = -Math.PI / 6;
+        earL.material = earMat;
+        earL.parent = root;
+        shadowGenerator.addShadowCaster(earL);
+        parts.push(earL);
+
+        const earR = earL.clone('pig-ear-r');
+        if (earR) {
+          earR.position.x = 0.25;
+          earR.rotation.z = Math.PI / 6;
+          earR.parent = root;
+          shadowGenerator.addShadowCaster(earR);
+          parts.push(earR as Mesh);
+        }
+
+        // Legs
+        const legMat = makeMaterial('pig-leg-mat', new Color3(0.98, 0.69, 0.73), 0.0, 0.75);
+        const legFL = MeshBuilder.CreateCylinder('pig-leg-fl', { diameter: 0.18, height: 0.45, tessellation: 16 }, scene);
+        legFL.position = new Vector3(-0.35, -0.35, 0.3);
+        legFL.material = legMat;
+        legFL.parent = root;
+        shadowGenerator.addShadowCaster(legFL);
+        parts.push(legFL as Mesh);
+
+        const legFR = legFL.clone('pig-leg-fr');
+        if (legFR) {
+          legFR.position.x = 0.35;
+          legFR.parent = root;
+          shadowGenerator.addShadowCaster(legFR);
+          parts.push(legFR as Mesh);
+        }
 
         return parts;
       },
@@ -273,20 +379,54 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
       ability: { type: 'dolphin_wave', label: 'Wave Dash' },
       createVisual: (root) => {
         const parts: Mesh[] = [];
-        const bodyMat = makeMaterial('dolphin-body-mat', new Color3(0.48, 0.72, 0.93), new Color3(0.3, 0.6, 0.9));
+        const bodyMat = makeMaterial('dolphin-body-mat', new Color3(0.48, 0.72, 0.93), 0.1, 0.4, new Color3(0.1, 0.2, 0.3));
 
-        const body = MeshBuilder.CreateSphere('dolphin-body', { diameter: 1.0 }, scene);
+        const body = MeshBuilder.CreateSphere('dolphin-body', { diameter: 1.0, segments: 32 }, scene);
         body.scaling = new Vector3(0.6, 0.45, 1.8);
         body.position = new Vector3(0, 0.05, 0);
         body.material = bodyMat;
         body.parent = root;
+        shadowGenerator.addShadowCaster(body);
         parts.push(body);
 
-        const dorsal = MeshBuilder.CreateBox('dolphin-dorsal', { width: 0.15, height: 0.35, depth: 0.4 }, scene);
-        dorsal.position = new Vector3(0, 0.35, -0.2);
-        dorsal.material = bodyMat;
+        // Rostrum (snout/beak)
+        const rostrum = MeshBuilder.CreateCylinder('dolphin-rostrum', { diameterTop: 0.12, diameterBottom: 0.18, height: 0.4, tessellation: 16 }, scene);
+        rostrum.rotation.x = Math.PI / 2;
+        rostrum.position = new Vector3(0, 0.05, 0.95);
+        rostrum.material = bodyMat;
+        rostrum.parent = root;
+        shadowGenerator.addShadowCaster(rostrum);
+        parts.push(rostrum as Mesh);
+
+        // Dorsal fin - more realistic shape
+        const dorsalMat = makeMaterial('dolphin-dorsal-mat', new Color3(0.45, 0.68, 0.88), 0.05, 0.5);
+        const dorsal = MeshBuilder.CreateCylinder('dolphin-dorsal', { diameterTop: 0.05, diameterBottom: 0.25, height: 0.45, tessellation: 16 }, scene);
+        dorsal.rotation.z = Math.PI / 2;
+        dorsal.position = new Vector3(0, 0.35, -0.1);
+        dorsal.material = dorsalMat;
         dorsal.parent = root;
-        parts.push(dorsal);
+        shadowGenerator.addShadowCaster(dorsal);
+        parts.push(dorsal as Mesh);
+
+        // Pectoral fins
+        const finL = MeshBuilder.CreateBox('dolphin-fin-l', { width: 0.08, height: 0.4, depth: 0.6 }, scene);
+        finL.position = new Vector3(-0.35, -0.05, 0.1);
+        finL.rotation.y = -Math.PI / 6;
+        finL.rotation.z = -Math.PI / 8;
+        finL.material = dorsalMat;
+        finL.parent = root;
+        shadowGenerator.addShadowCaster(finL);
+        parts.push(finL);
+
+        const finR = finL.clone('dolphin-fin-r');
+        if (finR) {
+          finR.position.x = 0.35;
+          finR.rotation.y = Math.PI / 6;
+          finR.rotation.z = Math.PI / 8;
+          finR.parent = root;
+          shadowGenerator.addShadowCaster(finR);
+          parts.push(finR as Mesh);
+        }
 
         return parts;
       },
@@ -296,29 +436,100 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
       ability: { type: 'axolotl_glow', label: 'Glow Burst' },
       createVisual: (root) => {
         const parts: Mesh[] = [];
-        const bodyMat = makeMaterial('axolotl-body-mat', new Color3(0.98, 0.74, 0.83), new Color3(0.92, 0.5, 0.7));
+        const bodyMat = makeMaterial('axolotl-body-mat', new Color3(0.98, 0.74, 0.83), 0.0, 0.6, new Color3(0.2, 0.1, 0.15));
 
-        const body = MeshBuilder.CreateSphere('axolotl-body', { diameter: 0.95 }, scene);
+        const body = MeshBuilder.CreateSphere('axolotl-body', { diameter: 0.95, segments: 32 }, scene);
         body.scaling = new Vector3(0.7, 0.5, 1.6);
         body.position = new Vector3(0, 0, 0);
         body.material = bodyMat;
         body.parent = root;
+        shadowGenerator.addShadowCaster(body);
         parts.push(body);
 
-        const frillMat = makeMaterial('axolotl-frill-mat', new Color3(0.98, 0.54, 0.72));
-        const frillLeft = MeshBuilder.CreateBox('axolotl-frill-left', { width: 0.1, height: 0.45, depth: 1.1 }, scene);
-        frillLeft.position = new Vector3(-0.35, 0.15, 0);
-        frillLeft.rotation.z = Math.PI / 8;
-        frillLeft.material = frillMat;
-        frillLeft.parent = root;
-        parts.push(frillLeft);
+        // Head with gentle smile
+        const head = MeshBuilder.CreateSphere('axolotl-head', { diameter: 0.5, segments: 24 }, scene);
+        head.position = new Vector3(0, 0.1, 0.65);
+        head.material = bodyMat;
+        head.parent = root;
+        shadowGenerator.addShadowCaster(head);
+        parts.push(head);
 
-        const frillRight = frillLeft.clone('axolotl-frill-right');
-        if (frillRight) {
-          frillRight.position.x = 0.35;
-          frillRight.rotation.z = -Math.PI / 8;
-          frillRight.parent = root;
-          parts.push(frillRight as Mesh);
+        // External gills (frills) - iconic axolotl feature
+        const frillMat = makeMaterial('axolotl-frill-mat', new Color3(0.98, 0.54, 0.72), 0.0, 0.5);
+        
+        // Left gills - multiple branches
+        const frillL1 = MeshBuilder.CreateCylinder('axolotl-frill-l1', { diameterTop: 0.02, diameterBottom: 0.08, height: 0.5, tessellation: 12 }, scene);
+        frillL1.rotation.z = Math.PI / 2.5;
+        frillL1.rotation.y = Math.PI / 6;
+        frillL1.position = new Vector3(-0.35, 0.2, 0.5);
+        frillL1.material = frillMat;
+        frillL1.parent = root;
+        shadowGenerator.addShadowCaster(frillL1);
+        parts.push(frillL1 as Mesh);
+
+        const frillL2 = frillL1.clone('axolotl-frill-l2');
+        if (frillL2) {
+          frillL2.position.z = 0.6;
+          frillL2.rotation.y = 0;
+          frillL2.parent = root;
+          shadowGenerator.addShadowCaster(frillL2);
+          parts.push(frillL2 as Mesh);
+        }
+
+        const frillL3 = frillL1.clone('axolotl-frill-l3');
+        if (frillL3) {
+          frillL3.position.z = 0.7;
+          frillL3.rotation.y = -Math.PI / 6;
+          frillL3.parent = root;
+          shadowGenerator.addShadowCaster(frillL3);
+          parts.push(frillL3 as Mesh);
+        }
+
+        // Right gills - mirror
+        const frillR1 = frillL1.clone('axolotl-frill-r1');
+        if (frillR1) {
+          frillR1.position.x = 0.35;
+          frillR1.rotation.z = -Math.PI / 2.5;
+          frillR1.rotation.y = -Math.PI / 6;
+          frillR1.parent = root;
+          shadowGenerator.addShadowCaster(frillR1);
+          parts.push(frillR1 as Mesh);
+        }
+
+        const frillR2 = frillL2?.clone('axolotl-frill-r2');
+        if (frillR2) {
+          frillR2.position.x = 0.35;
+          frillR2.rotation.z = -Math.PI / 2.5;
+          frillR2.parent = root;
+          shadowGenerator.addShadowCaster(frillR2);
+          parts.push(frillR2 as Mesh);
+        }
+
+        const frillR3 = frillL3?.clone('axolotl-frill-r3');
+        if (frillR3) {
+          frillR3.position.x = 0.35;
+          frillR3.rotation.z = -Math.PI / 2.5;
+          frillR3.rotation.y = Math.PI / 6;
+          frillR3.parent = root;
+          shadowGenerator.addShadowCaster(frillR3);
+          parts.push(frillR3 as Mesh);
+        }
+
+        // Legs - small and cute
+        const legMat = makeMaterial('axolotl-leg-mat', new Color3(0.98, 0.74, 0.83), 0.0, 0.7);
+        const legFL = MeshBuilder.CreateCylinder('axolotl-leg-fl', { diameter: 0.12, height: 0.35, tessellation: 12 }, scene);
+        legFL.position = new Vector3(-0.25, -0.3, 0.3);
+        legFL.material = legMat;
+        legFL.parent = root;
+        shadowGenerator.addShadowCaster(legFL);
+        parts.push(legFL as Mesh);
+
+        const legFR = legFL.clone('axolotl-leg-fr');
+        if (legFR) {
+          legFR.position.x = 0.25;
+          legFR.parent = root;
+          shadowGenerator.addShadowCaster(legFR);
+          parts.push(legFR as Mesh);
         }
 
         return parts;
@@ -329,25 +540,58 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
       ability: { type: 'starfish_carry', label: 'Star Carry' },
       createVisual: (root) => {
         const parts: Mesh[] = [];
-        const bodyMat = makeMaterial('starfish-body-mat', new Color3(0.93, 0.56, 0.78), new Color3(0.93, 0.35, 0.6));
+        const bodyMat = makeMaterial('starfish-body-mat', new Color3(0.93, 0.56, 0.78), 0.05, 0.6, new Color3(0.2, 0.1, 0.15));
 
-        const arm1 = MeshBuilder.CreateBox('starfish-arm-1', { width: 1.4, height: 0.15, depth: 0.3 }, scene);
-        arm1.position = new Vector3(0, 0, 0);
-        arm1.material = bodyMat;
-        arm1.parent = root;
-        parts.push(arm1);
+        // Central body
+        const center = MeshBuilder.CreateSphere('starfish-center', { diameter: 0.5, segments: 24 }, scene);
+        center.scaling = new Vector3(1, 0.4, 1);
+        center.position = new Vector3(0, 0, 0);
+        center.material = bodyMat;
+        center.parent = root;
+        shadowGenerator.addShadowCaster(center);
+        parts.push(center);
 
-        const arm2 = MeshBuilder.CreateBox('starfish-arm-2', { width: 1.4, height: 0.15, depth: 0.3 }, scene);
-        arm2.rotation.y = Math.PI / 2;
-        arm2.material = bodyMat;
-        arm2.parent = root;
-        parts.push(arm2);
+        // 5 realistic starfish arms with tapering
+        const createArm = (name: string, angle: number) => {
+          const arm = MeshBuilder.CreateCylinder(name, { 
+            diameterTop: 0.15, 
+            diameterBottom: 0.35, 
+            height: 0.7,
+            tessellation: 16 
+          }, scene);
+          arm.rotation.x = Math.PI / 2;
+          arm.rotation.y = angle;
+          const armX = Math.cos(angle) * 0.35;
+          const armZ = Math.sin(angle) * 0.35;
+          arm.position = new Vector3(armX, 0, armZ);
+          arm.material = bodyMat;
+          arm.parent = root;
+          shadowGenerator.addShadowCaster(arm);
+          parts.push(arm as Mesh);
+        };
 
-        const arm3 = MeshBuilder.CreateBox('starfish-arm-3', { width: 1.2, height: 0.15, depth: 0.3 }, scene);
-        arm3.rotation.y = Math.PI / 4;
-        arm3.material = bodyMat;
-        arm3.parent = root;
-        parts.push(arm3);
+        // Create 5 evenly spaced arms
+        for (let i = 0; i < 5; i++) {
+          const angle = (i * 2 * Math.PI) / 5;
+          createArm(`starfish-arm-${i + 1}`, angle);
+        }
+
+        // Add texture details - bumps on surface
+        const bumpMat = makeMaterial('starfish-bump-mat', new Color3(0.88, 0.48, 0.68), 0.1, 0.7);
+        for (let i = 0; i < 8; i++) {
+          const bump = MeshBuilder.CreateSphere(`starfish-bump-${i}`, { diameter: 0.08, segments: 8 }, scene);
+          const randAngle = Math.random() * Math.PI * 2;
+          const randRadius = Math.random() * 0.2;
+          bump.position = new Vector3(
+            Math.cos(randAngle) * randRadius,
+            0.15,
+            Math.sin(randAngle) * randRadius
+          );
+          bump.material = bumpMat;
+          bump.parent = root;
+          shadowGenerator.addShadowCaster(bump);
+          parts.push(bump);
+        }
 
         return parts;
       },
