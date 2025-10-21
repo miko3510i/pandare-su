@@ -15,7 +15,8 @@ export type RaceEntity = {
   readonly mesh: AbstractMesh;
 };
 
-// アイテムは取られるまで場に残る（リスポーンしない）
+// アイテムは取られた後、一定時間後にリスポーンする
+const ITEM_RESPAWN_MS = 6000;
 const COLLISION_X_THRESHOLD = 1.2;
 const COLLISION_Z_THRESHOLD = 1.4;
 
@@ -30,7 +31,7 @@ function createItemMaterial(scene: Scene): StandardMaterial {
 type ItemBox = {
   readonly id: string;
   readonly mesh: Mesh;
-  collected: boolean; // 取得済みフラグ（リスポーンしない）
+  respawnAt: number; // リスポーンタイムスタンプ
 };
 
 export type ItemManager = {
@@ -50,16 +51,21 @@ export function createItemManager(scene: Scene): ItemManager {
       mesh.position = new Vector3(x, 0.55, z);
       mesh.material = material;
       mesh.isVisible = true; // 最初から表示
-      itemBoxes.push({ id: mesh.name, mesh, collected: false });
+      itemBoxes.push({ id: mesh.name, mesh, respawnAt: 0 });
       counter += 1;
     }
   }
 
   return {
-    update(_now, entities, onPickup) {
+    update(now, entities, onPickup) {
       for (const item of itemBoxes) {
-        // 既に取得済みのアイテムはスキップ
-        if (item.collected) {
+        // リスポーン時間が来たら再表示
+        if (!item.mesh.isVisible && now >= item.respawnAt) {
+          item.mesh.isVisible = true;
+        }
+
+        // 非表示のアイテムはスキップ
+        if (!item.mesh.isVisible) {
           continue;
         }
 
@@ -69,9 +75,9 @@ export function createItemManager(scene: Scene): ItemManager {
           const dz = entity.mesh.position.z - item.mesh.position.z;
 
           if (Math.abs(dx) < COLLISION_X_THRESHOLD && Math.abs(dz) < COLLISION_Z_THRESHOLD) {
-            // アイテムを非表示にして取得済みマーク（リスポーンしない）
+            // アイテムを非表示にしてリスポーン時間を設定
             item.mesh.isVisible = false;
-            item.collected = true;
+            item.respawnAt = now + ITEM_RESPAWN_MS;
             onPickup({ entityId: entity.id });
             break;
           }
