@@ -13,6 +13,8 @@ const BRAKE_SPEED = 3.0;
 const ROTATION_SPEED = 2.5; // radians per second
 const MAX_TILT_ANGLE = Math.PI / 8; // 22.5 degrees
 const TILT_LERP_FACTOR = 8;
+const JUMP_DURATION = 0.4; // seconds
+const JUMP_HEIGHT = 0.8; // meters
 
 export type PlayerControllerOptions = {
   readonly totalLaps: number;
@@ -30,6 +32,7 @@ export type PlayerController = {
   readonly getCurrentSpeed: () => number;
   readonly isSlowdownActive: () => boolean;
   readonly isBoostActive: () => boolean;
+  readonly triggerJump: () => void;
 };
 
 export function createPlayerController(
@@ -45,6 +48,8 @@ export function createPlayerController(
   let boostTimer = 0;
   let boostMultiplier = 1;
   let currentTilt = 0;
+  let jumpTimer = 0;
+  const baseY = 0.7;
 
   const animationGroups = options.animationGroups ?? [];
   let currentRotation = Math.PI / 2; // Start facing +X direction
@@ -171,6 +176,16 @@ export function createPlayerController(
         currentSpeed = 0;
       }
 
+      // Jump animation
+      if (jumpTimer > 0) {
+        jumpTimer = Math.max(0, jumpTimer - deltaSeconds);
+        const progress = 1 - (jumpTimer / JUMP_DURATION);
+        const jumpOffset = Math.sin(progress * Math.PI) * JUMP_HEIGHT;
+        anchor.position.y = baseY + jumpOffset;
+      } else {
+        anchor.position.y = baseY;
+      }
+
       // Tilt/banking effect based on lateral movement
       const targetTilt = lateralAxis * MAX_TILT_ANGLE;
       const tiltLerpFactor = Math.min(1, deltaSeconds * TILT_LERP_FACTOR);
@@ -231,6 +246,9 @@ export function createPlayerController(
     },
     isBoostActive() {
       return boostTimer > 0;
+    },
+    triggerJump() {
+      jumpTimer = JUMP_DURATION;
     },
   };
 }
