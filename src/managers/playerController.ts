@@ -1,6 +1,6 @@
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import type { AnimationGroup } from '@babylonjs/core/Animations/animationGroup';
-import { getPositionAtDistance, TRACK_LENGTH, TRACK_WIDTH } from '../core/trackPath';
+import { TRACK_LENGTH, TRACK_WIDTH, generatePathPoints } from '../core/trackPath';
 
 const KEY_FORWARD = new Set(['w', 'arrowup']);
 const KEY_BACK = new Set(['s', 'arrowdown']);
@@ -10,8 +10,9 @@ const KEY_RIGHT = new Set(['d', 'arrowright']);
 const BASE_SPEED = 8.4;
 const BOOST_SPEED = 2.5;
 const BRAKE_SPEED = 3.0;
-const STRAFE_SPEED = 6.0;
-const LATERAL_MARGIN = 1.2;
+const ROTATION_SPEED = 2.5; // radians per second
+const MAX_TILT_ANGLE = Math.PI / 8; // 22.5 degrees
+const TILT_LERP_FACTOR = 8;
 
 export type PlayerControllerOptions = {
   readonly totalLaps: number;
@@ -37,15 +38,27 @@ export function createPlayerController(
 ): PlayerController {
   const pressed = new Set<string>();
   let distance = 0;
-  let currentSpeed = BASE_SPEED;
+  let currentSpeed = 0;
   let raceActive = false;
   let slowdownTimer = 0;
   let slowdownMultiplier = 1;
   let boostTimer = 0;
   let boostMultiplier = 1;
-  let laneOffset = 0;
+  let currentTilt = 0;
 
   const animationGroups = options.animationGroups ?? [];
+  let currentRotation = Math.PI / 2; // Start facing +X direction
+
+  // Set initial position (circular track starting point)
+  const TRACK_RADIUS = TRACK_LENGTH / (2 * Math.PI);
+  anchor.position.x = TRACK_RADIUS;
+  anchor.position.y = 0.7;
+  anchor.position.z = 0;
+
+  // Generate track boundary paths for collision detection
+  const trackCenterLine = generatePathPoints(0, 200);
+  const WALL_MARGIN = 0.5; // Extra margin to keep player away from walls
+  const MAX_DISTANCE_FROM_CENTER = TRACK_WIDTH / 2 - WALL_MARGIN;
 
   function applyAnimationState(active: boolean) {
     animationGroups.forEach((group) => {
@@ -99,28 +112,70 @@ export function createPlayerController(
       const forwardAxis = getAxis(KEY_FORWARD, KEY_BACK);
       const lateralAxis = getAxis(KEY_RIGHT, KEY_LEFT);
 
+      // Manual rotation control with left/right keys
+      currentRotation += lateralAxis * ROTATION_SPEED * deltaSeconds;
+      anchor.rotation.y = currentRotation;
+
+      // Calculate target speed
       const targetSpeed =
         forwardAxis > 0
           ? BASE_SPEED + BOOST_SPEED
           : forwardAxis < 0
             ? Math.max(0, BASE_SPEED - BRAKE_SPEED)
-            : BASE_SPEED;
+            : 0; // Stop when no key is pressed
 
       const effectiveSpeed = targetSpeed * slowdownMultiplier * boostMultiplier;
 
       const lerpFactor = Math.min(1, deltaSeconds * 4);
       currentSpeed = currentSpeed + (effectiveSpeed - currentSpeed) * lerpFactor;
 
-      distance += currentSpeed * deltaSeconds;
+      // Move in the direction the player is facing
+      // Babylon.js: rotation.y = 0 means facing +Z, rotation.y = π/2 means facing +X
+      const directionX = Math.sin(currentRotation);
+      const directionZ = Math.cos(currentRotation);
 
-      const lateralDelta = lateralAxis * STRAFE_SPEED * deltaSeconds;
-      const halfWidth = TRACK_WIDTH * 0.5 - LATERAL_MARGIN;
-      laneOffset = Math.max(-halfWidth, Math.min(halfWidth, laneOffset + lateralDelta));
+      const newX = anchor.position.x + directionX * currentSpeed * deltaSeconds;
+      const newZ = anchor.position.z + directionZ * currentSpeed * deltaSeconds;
 
-      const trackPos = getPositionAtDistance(distance, laneOffset);
-      anchor.position.x = trackPos.position.x;
-      anchor.position.z = trackPos.position.z;
-      anchor.rotation.y = trackPos.rotation;
+      // Find closest point on track center line for collision detection
+      let closestDistance = Infinity;
+      let closestPoint = trackCenterLine[0];
+
+      for (const point of trackCenterLine) {
+        const dx = newX - point.x;
+        const dz = newZ - point.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+
+        if (dist < closestDistance) {
+          closestDistance = dist;
+          closestPoint = point;
+        }
+      }
+
+      // Check if player is within track boundaries
+      if (closestDistance <= MAX_DISTANCE_FROM_CENTER) {
+        // Player is within bounds, apply movement
+        anchor.position.x = newX;
+        anchor.position.z = newZ;
+        distance += currentSpeed * deltaSeconds;
+      } else {
+        // Player hit wall, clamp to boundary
+        const dx = newX - closestPoint.x;
+        const dz = newZ - closestPoint.z;
+        const angle = Math.atan2(dz, dx);
+
+        anchor.position.x = closestPoint.x + Math.cos(angle) * MAX_DISTANCE_FROM_CENTER;
+        anchor.position.z = closestPoint.z + Math.sin(angle) * MAX_DISTANCE_FROM_CENTER;
+
+        // Stop movement when hitting wall
+        currentSpeed = 0;
+      }
+
+      // Tilt/banking effect based on lateral movement
+      const targetTilt = lateralAxis * MAX_TILT_ANGLE;
+      const tiltLerpFactor = Math.min(1, deltaSeconds * TILT_LERP_FACTOR);
+      currentTilt = currentTilt + (targetTilt - currentTilt) * tiltLerpFactor;
+      anchor.rotation.z = currentTilt;
 
       if (animationGroups.length > 0) {
         const maxEffectiveSpeed = BASE_SPEED + BOOST_SPEED;

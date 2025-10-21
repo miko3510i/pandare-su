@@ -108,8 +108,9 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
   camera.lockedTarget = runnerAnchor;
 
   // Oval track ground using ribbon mesh.
-  const innerPath = generatePathPoints(-TRACK_WIDTH / 2, 200);
-  const outerPath = generatePathPoints(TRACK_WIDTH / 2, 200);
+  const TRACK_VISUAL_WIDTH = TRACK_WIDTH - 1; // Match player movement range
+  const innerPath = generatePathPoints(-TRACK_VISUAL_WIDTH / 2, 200);
+  const outerPath = generatePathPoints(TRACK_VISUAL_WIDTH / 2, 200);
   
   const track = MeshBuilder.CreateRibbon('track', {
     pathArray: [innerPath, outerPath],
@@ -118,7 +119,7 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
   }, scene);
 
   const trackMaterial = new StandardMaterial('track-material', scene);
-  trackMaterial.diffuseColor = new Color3(0.78, 0.33, 0.23);
+  trackMaterial.diffuseColor = new Color3(1.0, 0.5, 0.0); // Orange
   trackMaterial.specularColor = Color3.Black();
   trackMaterial.backFaceCulling = false;
   track.material = trackMaterial;
@@ -139,6 +140,43 @@ export async function createRaceScene(engine: Engine): Promise<Scene> {
     laneLine.color = new Color3(0.9, 0.9, 1);
     laneLine.position.y = 0.02;
   }
+
+  // Track walls to prevent shortcuts.
+  const WALL_HEIGHT = 2.5;
+  const WALL_SEGMENTS = 200;
+
+  // Shared wall material
+  const wallMaterial = new StandardMaterial('wall-material', scene);
+  wallMaterial.diffuseColor = new Color3(0.75, 0.75, 0.75); // Silver
+  wallMaterial.specularColor = new Color3(0.5, 0.5, 0.5);
+
+  // Inner wall (placed at track boundary)
+  const innerWallOffset = -TRACK_WIDTH / 2;
+  const innerWallPoints = generatePathPoints(innerWallOffset, WALL_SEGMENTS);
+  const innerWallBottom = innerWallPoints.map(p => new Vector3(p.x, 0, p.z));
+  const innerWallTop = innerWallPoints.map(p => new Vector3(p.x, WALL_HEIGHT, p.z));
+
+  const innerWall = MeshBuilder.CreateRibbon('inner-wall', {
+    pathArray: [innerWallBottom, innerWallTop],
+    closeArray: false,
+    closePath: true,
+    sideOrientation: Mesh.DOUBLESIDE,
+  }, scene);
+  innerWall.material = wallMaterial;
+
+  // Outer wall (placed at track boundary)
+  const outerWallOffset = TRACK_WIDTH / 2;
+  const outerWallPoints = generatePathPoints(outerWallOffset, WALL_SEGMENTS);
+  const outerWallBottom = outerWallPoints.map(p => new Vector3(p.x, 0, p.z));
+  const outerWallTop = outerWallPoints.map(p => new Vector3(p.x, WALL_HEIGHT, p.z));
+
+  const outerWall = MeshBuilder.CreateRibbon('outer-wall', {
+    pathArray: [outerWallBottom, outerWallTop],
+    closeArray: false,
+    closePath: true,
+    sideOrientation: Mesh.DOUBLESIDE,
+  }, scene);
+  outerWall.material = wallMaterial;
 
   // HUD and controllers.
   const hud = createRaceHud(scene);

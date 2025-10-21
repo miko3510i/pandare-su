@@ -28,6 +28,7 @@ type NpcState = {
   slowdownMultiplier: number;
   boostTimer: number;
   boostMultiplier: number;
+  currentTilt: number;
 };
 
 const NPC_COLOURS = [
@@ -40,6 +41,9 @@ const NPC_COLOURS = [
 const NPC_SPEED_RANGE = { min: 7.5, max: 8.8 };
 const NPC_STEER_SPEED = { min: 2.2, max: 3.0 };
 const LATERAL_MARGIN = 1;
+const MAX_TILT_ANGLE = Math.PI / 8; // 22.5 degrees
+const MAX_STEER_ANGLE = Math.PI / 6; // 30 degrees
+const TILT_LERP_FACTOR = 8;
 
 export function createRaceNpcManager(scene: Scene, _options: NpcManagerOptions): RaceNpcManager {
   const npcs: NpcState[] = NPC_COLOURS.map((colour, index) => {
@@ -48,7 +52,6 @@ export function createRaceNpcManager(scene: Scene, _options: NpcManagerOptions):
       { width: 0.9, height: 1.4, depth: 1.8 },
       scene,
     );
-    mesh.position = new Vector3(-1.5 + index * 1.5, 0.7, -index * 2);
 
     const material = new StandardMaterial(`npc-material-${index}`, scene);
     material.diffuseColor = colour;
@@ -57,6 +60,12 @@ export function createRaceNpcManager(scene: Scene, _options: NpcManagerOptions):
 
     const initialLaneOffset = -1.5 + index * 1.5;
     const initialDistance = index * 2;
+
+    // Position NPCs using track path
+    const trackPos = getPositionAtDistance(initialDistance, initialLaneOffset);
+    mesh.position.x = trackPos.position.x;
+    mesh.position.y = 0.7;
+    mesh.position.z = trackPos.position.z;
     
     return {
       id: `npc-${index + 1}`,
@@ -70,6 +79,7 @@ export function createRaceNpcManager(scene: Scene, _options: NpcManagerOptions):
       slowdownMultiplier: 1,
       boostTimer: 0,
       boostMultiplier: 1,
+      currentTilt: 0,
     } satisfies NpcState;
   });
 
@@ -97,7 +107,18 @@ export function createRaceNpcManager(scene: Scene, _options: NpcManagerOptions):
     const trackPos = getPositionAtDistance(state.distance, state.laneOffset);
     state.mesh.position.x = trackPos.position.x;
     state.mesh.position.z = trackPos.position.z;
-    state.mesh.rotation.y = trackPos.rotation;
+
+    // Tilt/banking effect based on lateral movement
+    const lateralDirection = Math.sign(deltaOffset);
+    const normalizedLateralSpeed = Math.min(1, Math.abs(deltaOffset) / state.steerSpeed);
+    const targetTilt = lateralDirection * normalizedLateralSpeed * MAX_TILT_ANGLE;
+    const tiltLerpFactor = Math.min(1, deltaSeconds * TILT_LERP_FACTOR);
+    state.currentTilt = state.currentTilt + (targetTilt - state.currentTilt) * tiltLerpFactor;
+    state.mesh.rotation.z = state.currentTilt;
+
+    // Add steering rotation based on lateral movement
+    const steerRotation = lateralDirection * normalizedLateralSpeed * MAX_STEER_ANGLE;
+    state.mesh.rotation.y = trackPos.rotation + steerRotation;
 
     if (state.slowdownTimer > 0) {
       state.slowdownTimer = Math.max(0, state.slowdownTimer - deltaSeconds);
